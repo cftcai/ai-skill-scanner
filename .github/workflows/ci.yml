@@ -1,0 +1,112 @@
+name: CI - Skill Scanner
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  schedule:
+    # Weekly scan of the scanner itself and example skills
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+
+      - name: Install package with dev extras
+        run: pip install -e ".[dev]"
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Type check (mypy)
+        run: mypy ai_skill_scanner scanner.py
+
+      - name: Syntax and import check
+        run: python -c "import scanner; print('Import successful')"
+
+      - name: Run unit tests
+        run: pytest tests/ -q
+
+      - name: Self-scan of repository
+        run: |
+          ai-skill-scanner --path . --output self-scan-report.json
+          cat self-scan-report.json | head -n 50
+
+      - name: Upload scan report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: self-scan-report
+          path: self-scan-report.json
+          retention-days: 30
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Build Docker image
+        run: docker build -t ai-skill-scanner:test .
+      - name: Test Docker run (help)
+        run: docker run --rm ai-skill-scanner:test --help
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Build and validate the distribution
+        run: |
+          python -m pip install --upgrade build twine
+          python -m build
+          python -m twine check dist/*
+
+  sarif:
+    # Verifies the SARIF pipeline end to end and publishes the report as a
+    # build artifact. We intentionally do NOT upload this self-scan to code
+    # scanning: the repo ships a deliberately-malicious test fixture and the
+    # tool flags its own subprocess calls, so self-scan alerts are by-design
+    # noise. Downstream users scanning real skills should add the
+    # github/codeql-action/upload-sarif step shown in the README.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+
+      - name: Install
+        run: pip install -e .
+
+      - name: Scan and emit SARIF
+        run: python scanner.py --path . --format sarif --output ai-skill-scanner.sarif
+
+      - name: Validate SARIF structure
+        run: |
+          python - <<'PY'
+          import json
+          s = json.load(open("ai-skill-scanner.sarif"))
+          assert s["version"] == "2.1.0", s.get("version")
+          assert s["runs"][0]["tool"]["driver"]["name"] == "ai-skill-scanner"
+          print("SARIF OK:", len(s["runs"][0]["results"]), "results")
+          PY
+
+      - name: Upload SARIF artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ai-skill-scanner-sarif
+          path: ai-skill-scanner.sarif
+          retention-days: 30
