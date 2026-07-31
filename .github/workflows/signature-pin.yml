@@ -1,7 +1,8 @@
 name: Signature pin bump
 
 # Watches ai-skill-signatures. When its main advances past the SHA pinned in
-# scanner.py, this bumps PINNED_SIGNATURES_SHA, verifies the test suite passes
+# ai_skill_scanner/signatures.py, this bumps PINNED_SIGNATURES_SHA, verifies
+# the test suite passes
 # against the new signatures, and opens a PR for review. A maintainer still
 # reviews the signatures diff before merging.
 
@@ -29,7 +30,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          current=$(python -c "import re;print(re.search(r'PINNED_SIGNATURES_SHA = \"([0-9a-f]+)\"', open('scanner.py').read()).group(1))")
+          current=$(python -c "import re;print(re.search(r'PINNED_SIGNATURES_SHA = \"([0-9a-f]+)\"', open('ai_skill_scanner/signatures.py').read()).group(1))")
           latest=$(gh api repos/cftcai/ai-skill-signatures/commits/main --jq '.sha')
           echo "current=$current" >> "$GITHUB_OUTPUT"
           echo "latest=$latest"   >> "$GITHUB_OUTPUT"
@@ -54,14 +55,14 @@ jobs:
           python - <<'PY'
           import os, re, pathlib
           latest = os.environ["LATEST"]
-          p = pathlib.Path("scanner.py")
+          p = pathlib.Path("ai_skill_scanner/signatures.py")
           p.write_text(re.sub(r'PINNED_SIGNATURES_SHA = "[0-9a-f]+"',
                               f'PINNED_SIGNATURES_SHA = "{latest}"', p.read_text()))
           PY
           pip install -e . >/dev/null
           pip install pytest >/dev/null
           pytest tests/ -q
-          git add scanner.py
+          git add ai_skill_scanner/signatures.py
           git commit -m "chore: re-pin ai-skill-signatures to ${LATEST}"
           git push -u origin "$branch"
           gh pr create --base main --head "$branch" \
